@@ -1,0 +1,237 @@
+---
+title: 'Practice Activity 15.2: PCA of Kobe Bryant''s Games'
+jupyter: python3
+format:
+  html:
+    embed-resources: true
+---
+
+
+
+## The data
+
+Kobe Bryant's regular-season games again, as in PA 14.2, this time with **ten** statistics per game: `minutes`,
+`points`, `rebounds`, `assists`, `steals`, `blocks`, `turnovers`, `fga` (field goals attempted), `fta` (free
+throws attempted) and `fg3a` (three-pointers attempted).
+
+In PA 14.2 you grouped the games. Here you will summarize the ten columns with a few components, draw every game
+on one picture, and see where your clusters sit in it.
+
+```{python}
+import numpy as np
+import pandas as pd
+from plotnine import *
+from sklearn.preprocessing import StandardScaler
+from sklearn.decomposition import PCA
+from sklearn.cluster import KMeans
+from sklearn.pipeline import make_pipeline
+
+kobe = pd.read_csv("https://raw.githubusercontent.com/gato365/gsb5544_instructor_learn_prep/main/assignments/Data/kobe_bryant_games.csv")
+stats = ["minutes", "points", "rebounds", "assists", "steals", "blocks", "turnovers", "fga", "fta", "fg3a"]
+print(len(kobe), "games")
+kobe[["season_label", "date"] + stats].head()
+```
+
+## 1. How much can ten columns be compressed?
+
+Fit a pipeline of `StandardScaler()` and `PCA()` to the ten statistics. Report the proportion of variance explained
+by each component and the cumulative proportion. How many components are needed to keep at least 70 % of the
+variation? Why standardize here, when Topic 15.2 did not?
+
+```{python}
+# YOUR CODE HERE. ADD CELLS AS NEEDED
+
+from sklearn.preprocessing import StandardScaler
+from sklearn.decomposition import PCA
+from sklearn.pipeline import make_pipeline
+
+# Select the ten statistics
+X_kobe = kobe[stats]
+
+# Create and fit PCA pipeline
+pca_pipeline = make_pipeline(StandardScaler(), PCA())
+pca_pipeline.fit(X_kobe)
+
+# Extract fitted PCA model
+pca = pca_pipeline.named_steps["pca"]
+
+# Calculate explained and cumulative variance
+df_variance = pd.DataFrame({
+    "component": range(1, 11),
+    "explained_variance": pca.explained_variance_ratio_,
+    "cumulative_variance": np.cumsum(pca.explained_variance_ratio_)
+})
+
+display(df_variance.round(4))
+
+# Number of components needed to retain 70% of variation
+print("Components needed:",
+      (df_variance["cumulative_variance"] < 0.70).sum() + 1)
+```
+
+Five principal components are needed to retain at least 70% of the original variation. Four components only explain 68.92%, while five explain 77.10%. This allows us to reduce the number of features from ten to five while retaining most of the original variation. Standardization is important here because statistics such as points and minutes have much larger numerical variation than steals and blocks. Without standardization, the variables with larger variances would dominate the PCA calculations. Standardization is less necessary when the original features are already measured on comparable scales.
+
+## 2. What do the first two components mean?
+
+Report the loadings of PC1 and PC2. Give each component a short name and justify it.
+
+```{python}
+# YOUR CODE HERE. ADD CELLS AS NEEDED
+
+# Extract loadings for PC1 and PC2
+df_loadings = pd.DataFrame(
+    pca.components_[:2].T,
+    index=stats,
+    columns=["PC1", "PC2"]
+)
+
+display(df_loadings.round(4))
+```
+
+PC1: Overall Game Involvement
+
+I would name PC1 overall game involvement because all ten statistics have positive loadings, with the largest being points (0.4575), minutes (0.4551), and field goal attempts (0.4494). A higher PC1 score generally represents games where Kobe played more minutes, took more shots, scored more points, and was more involved overall.
+
+PC2: Playmaking vs. Scoring
+
+I would name PC2 playmaking vs. scoring because assists (0.5017), turnovers (0.3995), blocks (0.3967), and rebounds (0.3294) have relatively large positive loadings, while three-point attempts (-0.3916) and points (-0.2720) have negative loadings. A higher PC2 score represents games where Kobe was more involved in playmaking and other aspects of the game, while a lower PC2 score represents games where he was more focused on scoring and shooting.
+
+Together, these two components explain 49.83% of the total variation in Kobe's game statistics.
+
+## 3. Where are the clusters?
+
+Compute every game's scores on PC1 and PC2. Refit the four-cluster k-means model from PA 14.2 (on the **six**
+statistics used there, standardized). Plot PC2 against PC1, colored by cluster. What do you see?
+
+```{python}
+# YOUR CODE HERE. ADD CELLS AS NEEDED
+
+# Calculate PCA scores using all ten statistics
+scores = pca_pipeline.transform(X_kobe)
+
+df_kobe_pca = pd.DataFrame(
+    scores[:, :2],
+    columns=["PC1", "PC2"],
+    index=kobe.index
+)
+
+# Select six statistics for K-means
+cluster_stats = [
+    "minutes", "points", "rebounds",
+    "assists", "steals", "blocks"
+]
+
+# Standardize and fit K-means
+kmeans_pipeline = make_pipeline(
+    StandardScaler(),
+    KMeans(n_clusters=4, random_state=42)
+)
+
+kmeans_pipeline.fit(kobe[cluster_stats])
+
+# Add cluster assignments
+df_kobe_pca["cluster"] = kmeans_pipeline.predict(
+    kobe[cluster_stats]
+).astype(str)
+
+# Plot PC2 against PC1
+(ggplot(df_kobe_pca, aes(x="PC1",
+                         y="PC2",
+                         color="cluster"))
+ + geom_point(alpha=0.6)
+ + theme_bw()
+ + labs(title="PCA of Kobe Bryant's Games",
+        x="PC1: Overall Game Involvement",
+        y="PC2: Playmaking vs. Scoring",
+        color="Cluster"))
+```
+
+The PCA scatterplot shows four clusters that represent different types of performances throughout Kobe's career.
+- Cluster 0 (Red): Games with relatively average overall involvement.
+- Cluster 1 (Green): Games with greater involvement in playmaking, rebounding, and other aspects of the game.
+- Cluster 2 (Blue): Games with lower overall involvement, likely involving fewer minutes, points, and shot attempts.
+- Cluster 3 (Purple): Games with greater emphasis on scoring and shooting.
+There is noticeable overlap between the clusters, which is expected because PC1 and PC2 only explain 49.83% of the total variation. However, PCA still allows us to visualize meaningful differences between the four clusters in two dimensions.
+
+## 4. A career in one number
+
+Compute the average PC1 score for each season (`season_label`) and plot it in order. Describe the pattern.
+
+```{python}
+# YOUR CODE HERE. ADD CELLS AS NEEDED
+
+# Add season labels to the PCA dataframe
+df_kobe_pca["season_label"] = kobe["season_label"]
+
+# Calculate average PC1 by season
+df_season = (
+    df_kobe_pca.groupby("season_label")["PC1"]
+    .mean()
+    .reset_index()
+    .sort_values("season_label")
+)
+
+display(df_season)
+
+# Plot average PC1 by season
+(ggplot(df_season, aes(x="season_label",
+                       y="PC1",
+                       group=1))
+ + geom_line(color="purple")
+ + geom_point(color="purple", size=3)
+ + geom_hline(yintercept=0, linetype="dashed")
+ + theme_bw()
+ + theme(axis_text_x=element_text(rotation=45, hjust=1))
+ + labs(title="Kobe Bryant: Average PC1 by Season",
+        x="Season",
+        y="Average PC1 Score"))
+```
+
+Kobe's average PC1 score increased significantly during the early years of his career as he became more involved in games. His overall involvement peaked during the 2005–06 season, followed by a general decline through the 2010–11 season. This is what I would expect as Kobe developed from a young player with limited minutes into a primary offensive option. It is interesting that we can capture this general career progression using a single principal component rather than analyzing all ten statistics individually.
+
+## 5. What do two components miss?
+
+Find the game in which he scored the most points. Rebuild its ten statistics from **two** components only (keep
+its two scores, apply `inverse_transform`, and undo the standardizing). Compare the rebuilt statistics with the
+actual ones. What did two components capture, and what did they miss?
+
+```{python}
+# YOUR CODE HERE. ADD CELLS AS NEEDED
+
+# Find the highest-scoring game
+best_game = kobe.loc[[kobe["points"].idxmax()]]
+
+print("Date:", best_game["date"].iloc[0])
+print("Points:", best_game["points"].iloc[0])
+
+# Fit PCA with only two components
+pca_2 = make_pipeline(
+    StandardScaler(),
+    PCA(n_components=2)
+)
+
+pca_2.fit(X_kobe)
+
+# Calculate the two PCA scores
+best_game_scores = pca_2.transform(best_game[stats])
+
+# Reconstruct the original statistics
+rebuilt_stats = pca_2.inverse_transform(best_game_scores)
+
+# Compare actual and reconstructed statistics
+df_comparison = pd.DataFrame({
+    "actual": best_game[stats].values[0],
+    "reconstructed": rebuilt_stats[0]
+}, index=stats)
+
+df_comparison["difference"] = (
+    df_comparison["actual"] - df_comparison["reconstructed"]
+)
+
+display(df_comparison.round(2))
+```
+
+Kobe's highest-scoring game was on January 22, 2006, when he scored 81 points. The two principal components did a good job of capturing his shooting volume, reconstructing 46.56 field goal attempts compared to his actual 46 and 19.83 free throw attempts compared to his actual 20. However, the reconstruction underestimated his points by approximately 14 and overestimated his minutes by approximately 13.5. It also produced a negative number of blocks, which is not possible.
+
+This demonstrates that two principal components can capture the general characteristics of a performance but miss some of its more extreme or unique statistics. Since the first two components only explain 49.83% of the total variation, some information is lost during dimensionality reduction.
+
